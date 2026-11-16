@@ -148,9 +148,8 @@ export default function FeatureSections() {
             </div>
           </section>
         ))}
+        <div className="section-spacer"></div>
       </section>
-
-      <div className="section-spacer"></div>
 
       <section
         id="modules"

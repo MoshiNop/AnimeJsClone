@@ -2132,6 +2132,7 @@ sponsors-list a:hover img,
   left: 0;
   width: 100%;
   height: 100%;
+  color: var(--hex-red-1);
   backface-visibility: hidden;
 }
 
@@ -2142,7 +2143,7 @@ sponsors-list a:hover img,
   left: 50%;
   width: 1px;
   height: 10px;
-  color: var(--hex-red-1);
+  color: inherit;
   background-color: currentColor;
   backface-visibility: hidden;
   transform-origin: 100% 0%;
@@ -2711,7 +2712,7 @@ ul.feature-links li a:hover .icon {
 
 .feature-demo,
 .feature-section-demo {
-  opacity: .001;
+  opacity: 0;
   display: flex;
   justify-content: center;
   align-items: center;
@@ -2862,14 +2863,6 @@ ul.feature-links li a:hover .icon {
 .output-progress path,
 .output-progress-bg path {
   stroke: var(--hex-current-1);
-}
-
-.output-progress-bg path {
-  filter: drop-shadow(0 0 6px var(--hex-current-1));
-}
-
-.output-progress path {
-  filter: drop-shadow(0 0 4px var(--hex-current-2));
 }
 
 .output-progress-bg {
@@ -3184,7 +3177,7 @@ ul.links-list-grid li a {
 }
 
 .fixed-section {
-  opacity: .001;
+  opacity: 0;
   pointer-events: none;
   display: flex;
   justify-content: flex-start;

@@ -750,7 +750,7 @@ export default function EngineStage() {
 
       lines.updateDimensions();
 
-      const dprScale = isSoftwareWebGL ? 1.25 : Math.min(Math.max(window.devicePixelRatio || 1.5, 1.5), 2);
+      const dprScale = isSoftwareWebGL ? 1 : Math.min(Math.max(window.devicePixelRatio || 1.5, 1.5), 2);
       const edgeScale = Math.max(dprScale * 2, outlinePassParams.resolutionScale);
       outlineShaderMaterial.uniforms.resolution.value.set(
         stageState.width * edgeScale,
@@ -1064,6 +1064,7 @@ export default function EngineStage() {
     clockContainer.classList.add('clock');
     $output.appendChild(clockContainer);
 
+    const tickElements: HTMLElement[] = [];
     for (let i = 0; i < 193; i++) {
       const tick = document.createElement('div');
       tick.className = 'tick';
@@ -1077,6 +1078,7 @@ export default function EngineStage() {
         rotate: deg,
       });
       clockContainer.appendChild(tick);
+      tickElements.push(tick);
     }
 
     // Tag output arcs and demos with their corresponding feature color class
@@ -1155,6 +1157,8 @@ export default function EngineStage() {
       if (compTimers.length > 640) compTimers.shift();
     };
     compositionCtrl.onEnter = () => {
+      compTimers.forEach((t) => t.cancel());
+      compTimers.length = 0;
       additiveShapes.forEach((el, idx) => {
         runCompProp(el, 'x', () => utils.random(-90, 90), idx);
         runCompProp(el, 'y', () => utils.random(-90, 90), idx);
@@ -1259,14 +1263,14 @@ export default function EngineStage() {
     animationsToRevert.push(clockworkTl);
     clockworkCtrl.syncable = clockworkTl;
     clockworkCtrl.onEnter = () => {
-      animate('.tick', {
+      animate(tickElements, {
         id: 'clockwork-enter',
         scaleY: (_el: Target, idx = 0) => (idx % 12 ? 1.5 : 2.25),
         duration: 350,
       });
     };
     clockworkCtrl.onLeave = () => {
-      animate('.tick', { id: 'clockwork-leave', scaleY: 1, duration: 250 });
+      animate(tickElements, { id: 'clockwork-leave', scaleY: 1, duration: 250 });
     };
 
     const staggeringCtrl = new DemoController();
@@ -1589,15 +1593,23 @@ export default function EngineStage() {
     const sectionTexts = utils.$('#features-gallery .section-text') as HTMLElement[];
     const sectionTextHeadings = utils.$('#features-gallery .section-text-heading') as HTMLElement[];
 
+    let tickColorAnim: ReturnType<typeof animate> | null = null;
+    let gridColorAnim: ReturnType<typeof animate> | null = null;
+    let lastTickHexColor = '';
+
     const updateTickColors = (hexColor: string) => {
-      animate('.tick', {
+      if (hexColor === lastTickHexColor) return;
+      lastTickHexColor = hexColor;
+      tickColorAnim?.cancel();
+      gridColorAnim?.cancel();
+      tickColorAnim = animate(clockContainer, {
         id: 'tick-color',
         color: hexColor,
         duration: 250,
         ease: 'out(3)',
         composition: 'none',
       });
-      animate(dottedGridCanvas.circles, {
+      gridColorAnim = animate(dottedGridCanvas.circles, {
         id: 'dotted-grid-color',
         color: hexColor,
         duration: 250,
@@ -1614,7 +1626,7 @@ export default function EngineStage() {
         if (s.matches.minM) return;
         animate(sectionTexts[idx], {
           id: `toggle-text-${idx}`,
-          opacity: hide ? 0.001 : 1,
+          opacity: hide ? 0 : 1,
           duration: 250,
           ease: 'inOut(3)',
         });
@@ -1636,9 +1648,13 @@ export default function EngineStage() {
       const pEl = heading?.querySelector('p');
       const h2El = heading?.querySelector('h2');
       const ulEl = sec.querySelector('ul');
+      const liEls = ulEl ? Array.from(ulEl.querySelectorAll('li')) : [];
+      const iconEls = ulEl ? Array.from(ulEl.querySelectorAll('li .icon')) : [];
       const isLast = idx === featureSections.length - 1;
+      const secHexColor = String(utils.get(sec, '--hex-current-1') || redColor);
+      const secLeaveHexColor = isLast ? String(utils.get(sec, '--hex-red-1') || redColor) : secHexColor;
 
-      if (ulEl) utils.set(ulEl, { id: 'text ul opacity', opacity: 0.001 });
+      if (ulEl) utils.set(ulEl, { id: 'text ul opacity', opacity: 0 });
       if (pEl && h2El) utils.set([pEl, h2El], { id: 'text p opacity', opacity: 0.5 });
 
       featuresTimeline
@@ -1648,7 +1664,7 @@ export default function EngineStage() {
             if (ctrl) back ? ctrl.onLeave() : ctrl.onEnter();
             animate([demoEl, secDemoEl], {
               id: `feature-enter-demo-${idx}`,
-              opacity: back ? 0.001 : 1,
+              opacity: back ? 0 : 1,
               duration: 250,
               ease: 'inOut(3)',
             });
@@ -1664,7 +1680,7 @@ export default function EngineStage() {
               if (back) {
                 animate(ulEl, {
                   id: `feature-hide-ul-${idx}`,
-                  opacity: 0.001,
+                  opacity: 0,
                   duration: 250,
                   delay: 0.001,
                   ease: 'out(3)',
@@ -1677,14 +1693,14 @@ export default function EngineStage() {
                   duration: 350,
                   ease: 'inOut(3)',
                 });
-                animate(ulEl.querySelectorAll('li'), {
+                animate(liEls, {
                   id: `feature-show-li-${idx}`,
-                  opacity: [0.001, 1],
+                  opacity: [0, 1],
                   duration: 250,
                   delay: stagger(100, { start: 350 }),
                   ease: 'inOut(3)',
                 });
-                animate(ulEl.querySelectorAll('li .icon'), {
+                animate(iconEls, {
                   id: `feature-show-icon-${idx}`,
                   translateX: ['-.25rem', 0],
                   duration: 250,
@@ -1698,8 +1714,7 @@ export default function EngineStage() {
             }
           }
           sec.classList.toggle('is-in-view', !back);
-          const hexColor = String(utils.get(sec, '--hex-current-1') || redColor);
-          updateTickColors(hexColor);
+          updateTickColors(secHexColor);
         })
         .add(progressDrawables[idx], { id: 'progress bars draw', draw: '0 1', ease: 'linear' }, idx ? '<' : 0)
         .add(
@@ -1737,7 +1752,7 @@ export default function EngineStage() {
           if (ctrl) back ? ctrl.onEnter() : ctrl.onLeave();
           animate([demoEl, secDemoEl], {
             id: `feature-leave-demo-${idx}`,
-            opacity: back ? 1 : 0.001,
+            opacity: back ? 1 : 0,
             duration: 250,
             ease: 'inOut(3)',
           });
@@ -1752,7 +1767,7 @@ export default function EngineStage() {
           if (scope.matches.minM && ulEl) {
             animate(ulEl, {
               id: `feature-leave-ul-${idx}`,
-              opacity: back ? 1 : 0.001,
+              opacity: back ? 1 : 0,
               duration: 250,
               delay: back ? 0.001 : 150,
               ease: 'out(3)',
@@ -1762,9 +1777,9 @@ export default function EngineStage() {
           }
         }
         sec.classList.toggle('is-in-view', back);
-        const hexColor =
-          isLast && !back ? String(utils.get(sec, '--hex-red-1') || redColor) : String(utils.get(sec, '--hex-current-1') || redColor);
-        updateTickColors(hexColor);
+        if (back || isLast) {
+          updateTickColors(back ? secHexColor : secLeaveHexColor);
+        }
       }, '-=1');
     });
     featuresTimeline.init();
@@ -1824,6 +1839,9 @@ export default function EngineStage() {
     let wordIdx = 0;
     let scrambleTl: ReturnType<typeof createTimeline> | null = null;
     let wordSplitter: ReturnType<typeof splitText> | null = null;
+    let isIntroActive = true;
+    const [anythingEl] = utils.$('.animate-anything') as HTMLElement[];
+    const fg2Color = String(utils.get(document.body, '--hex-fg-2') || '#D6D4D2');
 
     const getWordSplitter = (el: HTMLElement, nextText?: string) => {
       if (wordSplitter) wordSplitter.revert();
@@ -1833,19 +1851,17 @@ export default function EngineStage() {
     };
 
     const runScrambleCycle = () => {
-      if (disposed) return;
-      const [anythingEl] = utils.$('.animate-anything') as HTMLElement[];
-      if (!anythingEl) return;
+      if (disposed || !isIntroActive || !anythingEl) return;
       const chars = getWordSplitter(anythingEl).chars;
+      const outWidth = anythingEl.offsetWidth;
       scrambleTl = createTimeline({
         id: 'scramble-out',
         delay: 1000,
         onComplete: () => {
-          if (disposed) return;
-          const [targetEl] = utils.$('.animate-anything') as HTMLElement[];
-          if (!targetEl) return;
-          const nextSplitter = getWordSplitter(targetEl, cyclingWords[wordIdx++]);
+          if (disposed || !isIntroActive || !anythingEl) return;
+          const nextSplitter = getWordSplitter(anythingEl, cyclingWords[wordIdx++]);
           if (wordIdx > cyclingWords.length - 1) wordIdx = 0;
+          const inWidth = anythingEl.offsetWidth;
           scrambleTl = createTimeline({
             id: 'scramble-in',
             onComplete: () => runScrambleCycle(),
@@ -1866,10 +1882,10 @@ export default function EngineStage() {
               '.animate-anything-dot',
               {
                 id: 'anything dot x',
-                x: [-targetEl.offsetWidth, 0],
+                x: [-inWidth, 0],
                 scaleX: [8, 1],
                 transformOrigin: ['0% 0%', '0% 0%'],
-                color: (el: Target) => String(utils.get(el, '--hex-fg-2') || '#D6D4D2'),
+                color: fg2Color,
                 duration: chars.length * 25 + 75,
                 ease: 'out(3)',
               },
@@ -1894,13 +1910,13 @@ export default function EngineStage() {
           '.animate-anything-dot',
           {
             id: 'anything dot x 2',
-            x: -anythingEl.offsetWidth,
+            x: -outWidth,
             transformOrigin: ['100% 0%', '100% 0%'],
             scaleX: [4, 1],
             duration: chars.length * 25 + 100,
             delay: 50,
             ease: 'out(3)',
-            color: (el: Target) => String(utils.get(el, '--hex-red-1') || '#FF4B4B'),
+            color: redColor,
           },
           0
         );
@@ -1942,11 +1958,29 @@ export default function EngineStage() {
       container: document.body,
       sync: isSoftwareWebGL ? 1 : 0.9,
       enter: () => 'top top-=1',
-      leave: () => 'bottom bottom+=100lvh',
+      leave: () => 'bottom bottom',
     }).link(featuresTimeline);
+    const bodyScrollContainer = (
+      featuresObserver as unknown as {
+        container?: {
+          updateScrollCoords?: () => void;
+          scrollTicker?: { pause: () => void; onUpdate?: (self: unknown) => void };
+          wakeTicker?: { onComplete?: () => void };
+        };
+      }
+    ).container;
+    if (bodyScrollContainer?.wakeTicker && bodyScrollContainer.scrollTicker) {
+      const sc = bodyScrollContainer;
+      sc.wakeTicker!.onComplete = () => {
+        sc.updateScrollCoords?.();
+        sc.scrollTicker?.onUpdate?.(sc.scrollTicker);
+        sc.scrollTicker?.pause();
+      };
+    }
     cleanups.push(() => featuresObserver.revert());
 
     // Section Light / Fixed Section ScrollObservers
+    let themeTl: ReturnType<typeof createTimeline> | null = null;
     sectionContainers.forEach((container) => {
       const isLight = container.classList.contains('section-light');
       const enterOffset = container.getAttribute('data-enter-offset') || '';
@@ -1975,9 +2009,10 @@ export default function EngineStage() {
             document.body.classList.add('is-light');
             labelsRenderer.render(scene, camera);
             lines.update();
-            createTimeline({
+            themeTl?.cancel();
+            themeTl = createTimeline({
               id: 'to-light-theme',
-              defaults: { duration: dur, ease: easeName },
+              defaults: { duration: dur, ease: easeName, composition: 'none' },
               onUpdate: () => {
                 if (isSoftwareWebGL) renderFrame();
               },
@@ -2002,13 +2037,14 @@ export default function EngineStage() {
         onLeave: () => {
           if (fixedEl) {
             utils.set(fixedEl, { id: 'to hide pointer events 2', pointerEvents: 'none' });
-            animate(fixedEl, { id: 'hide-fixed-section', opacity: 0.001, duration: 350, ease: 'linear' });
+            animate(fixedEl, { id: 'hide-fixed-section', opacity: 0, duration: 350, ease: 'linear' });
           }
           if (isLight) {
             document.body.classList.remove('is-light');
-            createTimeline({
+            themeTl?.cancel();
+            themeTl = createTimeline({
               id: 'to-dark-theme',
-              defaults: { duration: dur, ease: easeName },
+              defaults: { duration: dur, ease: easeName, composition: 'none' },
               onUpdate: () => {
                 if (isSoftwareWebGL) renderFrame();
               },
@@ -2382,6 +2418,7 @@ export default function EngineStage() {
             id: 'svg-cylinder-morph',
             loop: true,
             onUpdate: () => {
+              if (!modulesObjects.svg.visible || modulesObjects.svg.scale.x === 0) return;
               const t = morphState.p;
               const ax = morphState.radiusX;
               const az = morphState.radiusZ;
@@ -2490,6 +2527,7 @@ export default function EngineStage() {
         const pageEl = document.querySelector('.page');
         pageEl?.classList.add('is-ready');
         domViewportEl.dataset.engineReady = 'true';
+        lines.updateDimensions();
 
         // Main Scrollytelling Timeline inside Media Scope
         let isFirstScopeRun = true;
@@ -2517,7 +2555,7 @@ export default function EngineStage() {
           });
           utils.set(['#intro .section-text', '#site-header', '.heading-links .ui-group', '.heading-sponsors'], {
             id: 'intro text opacity',
-            opacity: 0.001,
+            opacity: 0,
           });
 
           headingTimeline.pause().seek(0);
@@ -2547,8 +2585,16 @@ export default function EngineStage() {
           });
 
           mainTl
-            .add(outlineShaderMaterial, { id: 'shader material outline color 2', outlineColor: colors.outlineColor }, 'INTRO+=1000')
-            .add(outlineShaderMaterial, { id: 'shader material rim color', rimColor: colors.rimColor, duration: 2500 }, 'INTRO+=500')
+            .add(
+              outlineShaderMaterial,
+              { id: 'shader material outline color 2', outlineColor: colors.outlineColor, composition: 'none' },
+              'INTRO+=1000'
+            )
+            .add(
+              outlineShaderMaterial,
+              { id: 'shader material rim color', rimColor: colors.rimColor, duration: 2500, composition: 'none' },
+              'INTRO+=500'
+            )
             .add(
               outlineShaderMaterial,
               {
@@ -2557,13 +2603,18 @@ export default function EngineStage() {
                 worldColor1: colors.worldColor1,
                 backgroundColor: colors.backgroundColor,
                 duration: 3000,
+                composition: 'none',
               },
               'INTRO'
             )
-            .add(document.body, { id: 'body background color', backgroundColor: colors.backgroundColor, duration: 3000 }, 'INTRO')
+            .add(
+              document.body,
+              { id: 'body background color', backgroundColor: colors.backgroundColor, duration: 3000, composition: 'none' },
+              'INTRO'
+            )
             .add(lightsProxy, { id: 'lights x', x: { from: 100 }, duration: 3000 }, 'INTRO')
             .add(
-              '.tick',
+              tickElements,
               {
                 id: 'tick opacity',
                 opacity: [
@@ -2649,8 +2700,19 @@ export default function EngineStage() {
               'HEADING'
             )
             .add([easingsDotsCanvas.$canvas, easingsLinesCanvas.$canvas], { id: 'easings dots scale', scale: 0.001, duration: 150 }, 'HEADING+=250')
-            .add(['.output-progress-bg', '.clock'], { id: 'progress bg opacity 2', opacity: [1, 0.001], duration: 50 }, '<<')
-            .call(({ backwards }) => (backwards ? headingTimeline.play() : headingTimeline.pause()), '<')
+            .add(['.output-progress-bg', '.clock'], { id: 'progress bg opacity 2', opacity: [1, 0], duration: 50 }, '<<')
+            .call(({ backwards }) => {
+              if (backwards) {
+                isIntroActive = true;
+                headingTimeline.play();
+                if (scrambleTl) scrambleTl.play();
+                else runScrambleCycle();
+              } else {
+                isIntroActive = false;
+                headingTimeline.pause();
+                scrambleTl?.pause();
+              }
+            }, '<')
             .add(case01Objects, { id: 'engine case01 rotate z', rotateZ: [180, 0], duration: 300, ease: 'inOut(3)' }, 'HEADING+=100')
             .add(modulesObjects.renderer, { id: 'modules renderer rotate z', rotateZ: -360, duration: 300 }, 'HEADING+=100')
             .add(case02BackObjects[0], { id: 'case02 back x', x: -8, y: 8, scale: 0, duration: 300 }, 'HEADING_CASE+=100')
@@ -2679,9 +2741,6 @@ export default function EngineStage() {
             )
             .add(toolboxLabelsSelectors, { id: 'boxlabels selector opacity', opacity: [0, 1], duration: 250, ease: 'out(3)', delay: stagger(10, { from: 'last' }) }, 'HEADING+=700')
             .add(labelPolylines, { id: 'label lines draw', draw: ['0 0', '0 1'], duration: 250, ease: 'out(3)', delay: stagger(10, { from: 'last' }) }, '<<+=50')
-            .call(({ backwards }) => {
-              if (!backwards) lines.updateDimensions();
-            }, '<<')
             .label('HEADING_END')
             .label('TOOLBOX')
             .add(
@@ -2696,9 +2755,6 @@ export default function EngineStage() {
             )
             .add(labelPolylines, { id: 'label lines draw 2', draw: ['0 1', '0 0'], duration: 250, ease: 'out(3)', delay: stagger(10) }, 'TOOLBOX+=200')
             .add(toolboxLabelsSelectors, { id: 'boxlabels selector opacity 2', opacity: [1, 0], duration: 250, ease: 'inOut(3)', delay: stagger(10) }, '<<+=50')
-            .call(({ backwards }) => {
-              if (backwards) lines.updateDimensions();
-            }, '<<')
             .add(['.output-progress-bg'], { id: 'progress bg opacity 3', opacity: 0.2, duration: 50 }, '<+=400')
             .add(['.clock', '#features-gallery'], { id: 'clock opacity', opacity: 1, duration: 50 }, '<<')
             .label('TOOLBOX_END')
@@ -2709,11 +2765,11 @@ export default function EngineStage() {
             .label('MODULES_SHRINK', 'MODULES+=1250')
             .label('MODULES_CASE', 'MODULES+=1900')
             .label('MODULES_ROTATION', 'MODULES+=1750')
-            .add(['.output-progress-bg', '.output-progress', '.clock', dottedGridCanvas.$canvas], { id: 'progress bg opacity 4', opacity: 0.001, duration: 500 }, 'MODULES+=100')
+            .add(['.output-progress-bg', '.output-progress', '.clock', dottedGridCanvas.$canvas], { id: 'progress bg opacity 4', opacity: 0, duration: 500 }, 'MODULES+=100')
             .add(worldGroup, { id: 'scene z 5', z: matches.minM ? 20 : -15, duration: 1000 }, 'MODULES')
             .add(worldGroup, { id: 'scene rotate x', rotateX: 45, duration: 1000 }, 'MODULES')
             .add(worldGroup, { id: 'scene rotate y', rotateY: -720, duration: 1625 }, 'MODULES_ROTATION')
-            .add(worldGroup, { id: 'scene z 6', z: 57, rotateX: 0, duration: 1625 }, 'MODULES_ROTATION')
+            .add(worldGroup, { id: 'scene z 6', rotateX: 0, duration: 1625 }, 'MODULES_ROTATION')
             .add(engineRoot, { id: 'engine z 2', z: 2, duration: 1000 }, 'MODULES_ROTATION')
             .add(
               [modulesObjects.waapi, modulesObjects.timeline, modulesObjects.svg, modulesObjects.spring, modulesObjects.draggable, modulesObjects.scroll],
@@ -2981,8 +3037,8 @@ export default function EngineStage() {
             offsetYAcc += el.offsetHeight;
           });
 
-          jumpScrollToProgress(scrollProxy.progress);
           if (!isFirstScopeRun) {
+            jumpScrollToProgress(scrollProxy.progress);
             introPlayAnim.pause();
             scrollProxy.currentTime = mainTl.labels.INTRO_END;
             mainTl.seek(scrollProxy.currentTime);
@@ -2990,6 +3046,9 @@ export default function EngineStage() {
             introPTl.seek(introPTl.duration);
             headingTimeline.play();
             renderFrame();
+          } else if (window.scrollY > 0) {
+            bodyScrollContainer?.updateScrollCoords?.();
+            bodyScrollContainer?.scrollTicker?.onUpdate?.(bodyScrollContainer.scrollTicker);
           }
           isFirstScopeRun = false;
 
