@@ -176,6 +176,7 @@ export default function FeatureSections() {
         <div className="section-spacer"></div>
         <div className="section-spacer"></div>
         <div className="section-spacer"></div>
+        <div className="section-spacer"></div>
       </section>
 
       <section id="sponsors" className="section formatted-text" data-chapter="sponsors" data-label="SPONSORS">
