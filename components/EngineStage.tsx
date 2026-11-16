@@ -10,7 +10,6 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js';
 import {
   animate,
   createAnimatable,
@@ -87,15 +86,14 @@ const OUTLINE_SHADER = {
     uniform float shadowIntensity;
     uniform vec3 worldColor1;
 
-    vec3 toSrgb(vec3 c) {
-      return pow(max(c, vec3(0.0)), vec3(1.0 / 2.2));
+    vec3 toFastSrgb(vec3 c) {
+      return sqrt(max(c, vec3(0.0)));
     }
 
     void main() {
       vec4 texDiffuse = texture2D(tDiffuse, vUv);
 
       vec3 inColor = texDiffuse.rgb;
-      vec3 inColorSrgb = toSrgb(inColor);
       vec3 lineColor = outlineColor;
       vec3 paintColor = worldColor1;
       vec3 toneColor = (vec3(texDiffuse.a) * ambiantColor) + (ambiantColor * .25);
@@ -104,15 +102,13 @@ const OUTLINE_SHADER = {
       float x = 1. / resolution.x;
       float y = 1. / resolution.y;
 
-      vec3 vColSamples[4];
+      vec3 vColSamples0 = toFastSrgb(texture2D(tDiffuse, vUv - vec2(x, y) * outlineThickness).rgb);
+      vec3 vColSamples1 = toFastSrgb(texture2D(tDiffuse, vUv + vec2(x, y) * outlineThickness).rgb);
+      vec3 vColSamples2 = toFastSrgb(texture2D(tDiffuse, vUv + vec2(x * outlineThickness, -y * outlineThickness)).rgb);
+      vec3 vColSamples3 = toFastSrgb(texture2D(tDiffuse, vUv + vec2(-x * outlineThickness, y * outlineThickness)).rgb);
 
-      vColSamples[0] = toSrgb(texture2D(tDiffuse, vUv - vec2(x, y) * outlineThickness).rgb);
-      vColSamples[1] = toSrgb(texture2D(tDiffuse, vUv + vec2(x, y) * outlineThickness).rgb);
-      vColSamples[2] = toSrgb(texture2D(tDiffuse, vUv + vec2(x * outlineThickness, -y * outlineThickness)).rgb);
-      vColSamples[3] = toSrgb(texture2D(tDiffuse, vUv + vec2(-x * outlineThickness, y * outlineThickness)).rgb);
-
-      vec3 inColorDiff0 = vColSamples[1] - vColSamples[0];
-      vec3 inColorDiff1 = vColSamples[3] - vColSamples[2];
+      vec3 inColorDiff0 = vColSamples1 - vColSamples0;
+      vec3 inColorDiff1 = vColSamples3 - vColSamples2;
 
       float edge = sqrt(dot(inColorDiff0, inColorDiff0) + dot(inColorDiff1, inColorDiff1));
       float outline = (edge > threshold ? 1. : 0.);
@@ -120,7 +116,7 @@ const OUTLINE_SHADER = {
       vec3 outColor;
       float alpha = 1.0;
 
-      if (all(greaterThanEqual(inColorSrgb, vec3(0.995)))) {
+      if (all(greaterThanEqual(inColor, vec3(0.99)))) {
         outColor = ((1. - outline) * backgroundColor) + (outline * mix(outlineColor, backgroundColor, contourBlend));
       } else {
         if (shadowTones >= .95) {
@@ -174,21 +170,17 @@ class ConnectorPolyline {
   }
 
   updateCoords() {
-    if (!this.renders) {
-      const coords = extractCssTranslateCoords(this.$connector2.style.transform);
-      if (coords) {
-        this.targetX = coords.x;
-        this.targetY = coords.y;
-        if (!this.x && !this.y) {
-          this.x = this.targetX;
-          this.y = this.targetY;
-        }
+    const coords = extractCssTranslateCoords(this.$connector2.style.transform);
+    if (coords) {
+      this.targetX = coords.x;
+      this.targetY = coords.y;
+      if (!this.x && !this.y) {
+        this.x = this.targetX;
+        this.y = this.targetY;
       }
     }
-    this.x = utils.lerp(this.x, this.targetX, 0.25);
-    this.y = utils.lerp(this.y, this.targetY, 0.25);
-    this.renders++;
-    if (this.renders > 3) this.renders = 0;
+    this.x = utils.lerp(this.x, this.targetX, 0.5);
+    this.y = utils.lerp(this.y, this.targetY, 0.5);
 
     const halfH = this.rect1.height / 2 + 1;
     const top1 = this.rect1.top;
@@ -297,7 +289,7 @@ class Canvas2DScene {
     this.$parent = parent;
     this.$canvas = document.createElement('canvas');
     this.$parent.appendChild(this.$canvas);
-    this.scale = typeof window !== 'undefined' ? Math.max(2, Math.min(window.devicePixelRatio || 2, 3)) : 2;
+    this.scale = typeof window !== 'undefined' ? Math.min(Math.max(window.devicePixelRatio || 1.5, 1.5), 2) : 2;
     const w = this.$parent.offsetWidth || 400;
     const h = this.$parent.offsetHeight || 400;
     this.$canvas.style.width = `${w}px`;
@@ -363,21 +355,40 @@ class Canvas2DScene {
     ctx.clearRect(0, 0, this.width, this.height);
     for (let i = 0; i < this.shapes.length; i++) {
       const s = this.shapes[i];
-      ctx.save();
-      ctx.globalAlpha = utils.clamp(s.opacity, 0, 1);
+      const alpha = utils.clamp(s.opacity, 0, 1);
+      if (alpha <= 0.002) continue;
       if (s.isCircle) {
-        ctx.translate(s.x, s.y);
-        ctx.scale(s.scale * s.scaleX, s.scale * s.scaleY);
-        ctx.beginPath();
-        ctx.arc(0, 0, s.radius, 0, Math.PI * 2);
-        ctx.fillStyle = s.color;
-        ctx.fill();
+        const sx = s.scale * s.scaleX;
+        const sy = s.scale * s.scaleY;
+        if (sx <= 0.002 || sy <= 0.002) continue;
+        if (sx === sy) {
+          ctx.globalAlpha = alpha;
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, s.radius * sx, 0, Math.PI * 2);
+          ctx.fillStyle = s.color;
+          ctx.fill();
+        } else {
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.translate(s.x, s.y);
+          ctx.scale(sx, sy);
+          ctx.beginPath();
+          ctx.arc(0, 0, s.radius, 0, Math.PI * 2);
+          ctx.fillStyle = s.color;
+          ctx.fill();
+          ctx.restore();
+        }
       } else if (s.isLine) {
+        const sx = s.scale * s.scaleX;
+        const sy = s.scale * s.scaleY;
+        if (sx <= 0.002 || sy <= 0.002) continue;
+        ctx.save();
+        ctx.globalAlpha = alpha;
         ctx.translate(s.x, s.y);
         const cx = (s.x1 + s.x2) / 2;
         const cy = (s.y1 + s.y2) / 2;
         ctx.translate(cx, cy);
-        ctx.scale(s.scale * s.scaleX, s.scale * s.scaleY);
+        ctx.scale(sx, sy);
         ctx.translate(-cx, -cy);
         ctx.beginPath();
         ctx.moveTo(s.x1, s.y1);
@@ -385,9 +396,10 @@ class Canvas2DScene {
         ctx.strokeStyle = s.color;
         ctx.lineWidth = s.lineWidth;
         ctx.stroke();
+        ctx.restore();
       }
-      ctx.restore();
     }
+    ctx.globalAlpha = 1;
   }
 }
 
@@ -523,9 +535,8 @@ export default function EngineStage() {
     renderer.setPixelRatio(1);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.NoToneMapping;
-    renderer.shadowMap.enabled = !isSoftwareWebGL;
-    renderer.shadowMap.type = THREE.PCFShadowMap;
-    renderer.shadowMap.autoUpdate = !isSoftwareWebGL;
+    renderer.shadowMap.enabled = false;
+    renderer.shadowMap.autoUpdate = false;
     renderer.domElement.id = 'renderer';
     renderer.info.autoReset = false;
 
@@ -707,12 +718,10 @@ export default function EngineStage() {
     const composer = new EffectComposer(renderer);
     const renderScenePass = new RenderPass(scene, camera);
     const outlinePass = new ShaderPass(outlineShaderMaterial, 'tDiffuse');
-    const fxaaPass = new ShaderPass(FXAAShader);
     const outputPass = new OutputPass();
 
     composer.addPass(renderScenePass);
     composer.addPass(outlinePass);
-    composer.addPass(fxaaPass);
     composer.addPass(outputPass);
 
     const updateStageDimensions = () => {
@@ -741,17 +750,13 @@ export default function EngineStage() {
 
       lines.updateDimensions();
 
-      const dprScale = isSoftwareWebGL ? 1.5 : Math.max(2, Math.min(window.devicePixelRatio || 2, 3));
+      const dprScale = isSoftwareWebGL ? 1.25 : Math.min(Math.max(window.devicePixelRatio || 1.5, 1.5), 2);
       const edgeScale = Math.max(dprScale * 2, outlinePassParams.resolutionScale);
       outlineShaderMaterial.uniforms.resolution.value.set(
         stageState.width * edgeScale,
         stageState.height * edgeScale
       );
       outlineShaderMaterial.uniforms.outlineThickness.value = outlinePassParams.outlineThickness;
-      fxaaPass.uniforms['resolution'].value.set(
-        1 / Math.max(1, stageState.width * dprScale),
-        1 / Math.max(1, stageState.height * dprScale)
-      );
       renderer.setPixelRatio(dprScale);
       renderer.setSize(stageState.width, stageState.height);
       composer.setPixelRatio(dprScale);
@@ -918,19 +923,6 @@ export default function EngineStage() {
 
     const ambientLight = new THREE.AmbientLight(0xffffff, 2);
     const directionalLight = new THREE.DirectionalLight(0xffffff, 1);
-    directionalLight.castShadow = true;
-    const frustumSize = 16;
-    const shadowSize = isSoftwareWebGL ? 1024 : 1024 * 8;
-    directionalLight.shadow.mapSize.width = shadowSize;
-    directionalLight.shadow.mapSize.height = shadowSize;
-    directionalLight.shadow.camera.near = 1;
-    directionalLight.shadow.camera.far = 1000;
-    directionalLight.shadow.bias = -3e-5;
-    directionalLight.shadow.radius = 1;
-    directionalLight.shadow.camera.left = -frustumSize;
-    directionalLight.shadow.camera.right = frustumSize;
-    directionalLight.shadow.camera.top = frustumSize;
-    directionalLight.shadow.camera.bottom = -frustumSize;
 
     const lightsProxy = {
       _x: -200,
@@ -943,7 +935,6 @@ export default function EngineStage() {
         this._x = v;
         directionalLight.position.x = v;
         directionalLight.lookAt(scene.position);
-        renderer.shadowMap.needsUpdate = true;
       },
       get y() {
         return this._y;
@@ -952,7 +943,6 @@ export default function EngineStage() {
         this._y = v;
         directionalLight.position.y = v;
         directionalLight.lookAt(scene.position);
-        renderer.shadowMap.needsUpdate = true;
       },
       get z() {
         return this._z;
@@ -961,7 +951,6 @@ export default function EngineStage() {
         this._z = v;
         directionalLight.position.z = v;
         directionalLight.lookAt(scene.position);
-        renderer.shadowMap.needsUpdate = true;
       },
     };
     lightsProxy.x = -200;
@@ -1972,7 +1961,7 @@ export default function EngineStage() {
         enter: 'top top' + enterOffset,
         leave: 'bottom bottom' + leaveOffset,
         onUpdate: () => {
-          if (isLight) {
+          if (isLight && isSoftwareWebGL) {
             labelsRenderer.render(scene, camera);
             lines.update();
           }
@@ -1984,7 +1973,15 @@ export default function EngineStage() {
           }
           if (isLight) {
             document.body.classList.add('is-light');
-            createTimeline({ id: 'to-light-theme', defaults: { duration: dur, ease: easeName } })
+            labelsRenderer.render(scene, camera);
+            lines.update();
+            createTimeline({
+              id: 'to-light-theme',
+              defaults: { duration: dur, ease: easeName },
+              onUpdate: () => {
+                if (isSoftwareWebGL) renderFrame();
+              },
+            })
               .add(document.body, { id: 'body background color 2', backgroundColor: colors.worldColorLight1 }, 0)
               .add(
                 outlineShaderMaterial,
@@ -2009,7 +2006,13 @@ export default function EngineStage() {
           }
           if (isLight) {
             document.body.classList.remove('is-light');
-            createTimeline({ id: 'to-dark-theme', defaults: { duration: dur, ease: easeName } })
+            createTimeline({
+              id: 'to-dark-theme',
+              defaults: { duration: dur, ease: easeName },
+              onUpdate: () => {
+                if (isSoftwareWebGL) renderFrame();
+              },
+            })
               .add(document.body, { id: 'body background color 3', backgroundColor: colors.backgroundColor }, 0)
               .add(
                 outlineShaderMaterial,
@@ -2091,11 +2094,15 @@ export default function EngineStage() {
       renderer.info.reset();
       composer.render();
       cssRenderer.render(scene, camera);
+      if (document.body.classList.contains('is-light')) {
+        labelsRenderer.render(scene, camera);
+        lines.update();
+      }
     };
 
     const renderLoopTimer = createTimer({
       id: 'render-loop',
-      frameRate: isSoftwareWebGL ? 3 : 60,
+      frameRate: isSoftwareWebGL ? 15 : 60,
       autoplay: false,
       onUpdate: renderFrame,
     });
@@ -2156,8 +2163,6 @@ export default function EngineStage() {
           props?: AnimationParams
         ) => {
           const mesh = new THREE.Mesh(geometries[geoKey], outlineMaterial);
-          mesh.castShadow = true;
-          mesh.receiveShadow = true;
           if (props) utils.set(mesh, props);
           parent.add(mesh);
           return mesh;
@@ -2337,17 +2342,19 @@ export default function EngineStage() {
           animate(svgCylMesh, { id: 'svg-cylinder-rotate', rotateY: -360, loop: true, duration: 10000, ease: 'linear' })
         );
 
+        const posLen = cylGeo.attributes.position.array.length;
         const morphState = {
           p: 0,
           segments: 2,
           odd: 0.5,
           even: 0.1,
           positions: cylGeo.attributes.position.array.slice() as Float32Array,
-          radius: { x: [] as number[], z: [] as number[] },
-          newRadius: { x: [] as number[], z: [] as number[] },
+          radiusX: new Float32Array(posLen),
+          radiusZ: new Float32Array(posLen),
+          newRadiusX: new Float32Array(posLen),
+          newRadiusZ: new Float32Array(posLen),
         };
-        const computeRadii = () => {
-          const next = { x: [] as number[], z: [] as number[] };
+        const computeRadiiInto = (outX: Float32Array, outZ: Float32Array) => {
           for (let i = 0; i < morphState.positions.length; i += 3) {
             const x = morphState.positions[i];
             const z = morphState.positions[i + 2];
@@ -2360,39 +2367,41 @@ export default function EngineStage() {
             const dist = Math.sqrt(x * x + z * z);
             if (dist > 0) {
               const r = dist - inset;
-              next.x[i] = (x / dist) * r;
-              next.z[i] = (z / dist) * r;
+              outX[i] = (x / dist) * r;
+              outZ[i] = (z / dist) * r;
             } else {
-              next.x[i] = x;
-              next.z[i] = z;
+              outX[i] = x;
+              outZ[i] = z;
             }
           }
-          return next;
         };
-        morphState.radius = computeRadii();
-        morphState.newRadius = computeRadii();
+        computeRadiiInto(morphState.radiusX, morphState.radiusZ);
+        computeRadiiInto(morphState.newRadiusX, morphState.newRadiusZ);
         animationsToRevert.push(
           createTimeline({
             id: 'svg-cylinder-morph',
             loop: true,
             onUpdate: () => {
               const t = morphState.p;
-              const a = morphState.radius;
-              const b = morphState.newRadius;
+              const ax = morphState.radiusX;
+              const az = morphState.radiusZ;
+              const bx = morphState.newRadiusX;
+              const bz = morphState.newRadiusZ;
               const arr = cylGeo.attributes.position.array as Float32Array;
               for (let i = 0; i < morphState.positions.length; i += 3) {
-                arr[i] = utils.lerp(a.x[i], b.x[i], t);
-                arr[i + 2] = utils.lerp(a.z[i], b.z[i], t);
+                arr[i] = ax[i] + (bx[i] - ax[i]) * t;
+                arr[i + 2] = az[i] + (bz[i] - az[i]) * t;
               }
               cylGeo.attributes.position.needsUpdate = true;
             },
           })
             .call(() => {
-              morphState.radius = computeRadii();
+              morphState.radiusX.set(morphState.newRadiusX);
+              morphState.radiusZ.set(morphState.newRadiusZ);
               morphState.segments = utils.random(4, 32, 0);
               morphState.odd = utils.random(0, 0.5, 2);
               morphState.even = utils.random(0, 0.2, 2);
-              morphState.newRadius = computeRadii();
+              computeRadiiInto(morphState.newRadiusX, morphState.newRadiusZ);
             })
             .add(morphState, { p: [0, 1], duration: 750, ease: 'inOutQuad' })
         );
@@ -2483,9 +2492,11 @@ export default function EngineStage() {
         domViewportEl.dataset.engineReady = 'true';
 
         // Main Scrollytelling Timeline inside Media Scope
+        let isFirstScopeRun = true;
         scope.add((s) => {
           if (!s) return;
           const { matches } = s;
+          updateStageDimensions();
           camera.position.z = matches.minM ? 120 : 180;
           utils.set(worldGroup, { id: 'scene z', z: matches.minM ? 52 : 90, rotateX: 0, rotateY: 0 });
           utils.set(cssGroup, { id: 'css z', z: 25 });
@@ -2952,7 +2963,6 @@ export default function EngineStage() {
               progress: frac,
               duration: 10000 / Math.max(1, chaptersEls.length),
             });
-            jumpScrollToProgress(scrollProxy.progress);
           });
 
           let offsetYAcc = 0;
@@ -2970,6 +2980,18 @@ export default function EngineStage() {
             );
             offsetYAcc += el.offsetHeight;
           });
+
+          jumpScrollToProgress(scrollProxy.progress);
+          if (!isFirstScopeRun) {
+            introPlayAnim.pause();
+            scrollProxy.currentTime = mainTl.labels.INTRO_END;
+            mainTl.seek(scrollProxy.currentTime);
+            introH2Tl.seek(introH2Tl.duration);
+            introPTl.seek(introPTl.duration);
+            headingTimeline.play();
+            renderFrame();
+          }
+          isFirstScopeRun = false;
 
           scrollBarEl?.addEventListener('click', handleBarClick);
           scrollBarEl?.addEventListener('mousemove', handleBarMove);

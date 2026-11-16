@@ -2298,7 +2298,6 @@ sponsors-list a:hover img,
 
 body[data-template=home] {
   background-color: #000;
-  scroll-behavior: smooth;
 }
 
 body[data-template=home] #site-header {
