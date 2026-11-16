@@ -1,0 +1,6 @@
+{
+  "name": "Anime.js",
+  "description": "A fast, multipurpose and lightweight JavaScript animation library",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
